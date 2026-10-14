@@ -320,7 +320,25 @@ internal static class Program
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    // ---- --init（~/.aidd の aidd-template と aidd-docs/core をカレントディレクトリへコピー。取得はしない） ----
+    // aidd-docs のうち .docs/ へ配る 2 ディレクトリ（コピー元 → .docs/ 配下のコピー先）。
+    // どちらもフォルダごと配る。aidd-docs の core/ は、プロジェクトでは設計の層仕様なので design/ と呼ぶ。
+    private static readonly (string Source, string Dest)[] DocsDirMap =
+        [("core", "design"), ("management", "management")];
+
+    // DocsDirMap の各コピー元が ~/.aidd/aidd-docs に在るか確かめ、絶対パスで返す。1 つでも無ければ中断する。
+    private static List<(string Source, string Dest)> ResolveDocsDirs()
+    {
+        var dirs = DocsDirMap.Select(m => (Source: Path.Combine(DocsRepoDir, m.Source), m.Dest)).ToList();
+        var missing = dirs.Where(d => !Directory.Exists(d.Source)).Select(d => d.Source).ToList();
+        if (missing.Count > 0)
+        {
+            throw new AiddException(
+                $"{string.Join("、", missing)} がありません。先に aidd --update-aidd を実行してください。");
+        }
+        return dirs;
+    }
+
+    // ---- --init（~/.aidd の aidd-template と aidd-docs の core/・management/ をカレントディレクトリへコピー。取得はしない） ----
 
     private static void RunInit(IReadOnlyList<string> args)
     {
@@ -333,11 +351,7 @@ internal static class Program
         {
             throw new AiddException($"{TemplateRepoDir} がありません。先に aidd --update-aidd を実行してください。");
         }
-        var docsCoreDir = Path.Combine(DocsRepoDir, "core");
-        if (!Directory.Exists(docsCoreDir))
-        {
-            throw new AiddException($"{docsCoreDir} がありません。先に aidd --update-aidd を実行してください。");
-        }
+        var docsDirs = ResolveDocsDirs();
 
         var dest = Directory.GetCurrentDirectory();
 
@@ -349,8 +363,9 @@ internal static class Program
             .Select(f => (Source: f, Target: Path.Combine(dest, Path.GetRelativePath(TemplateRepoDir, f))))
             .ToList();
 
-        var docsFiles = Directory.EnumerateFiles(docsCoreDir, "*", SearchOption.AllDirectories)
-            .Select(f => (Source: f, Target: Path.Combine(dest, ".docs", Path.GetRelativePath(docsCoreDir, f))))
+        var docsFiles = docsDirs
+            .SelectMany(d => Directory.EnumerateFiles(d.Source, "*", SearchOption.AllDirectories)
+                .Select(f => (Source: f, Target: Path.Combine(dest, ".docs", d.Dest, Path.GetRelativePath(d.Source, f)))))
             .ToList();
 
         var all = templateFiles.Concat(docsFiles).ToList();
@@ -374,7 +389,7 @@ internal static class Program
             File.Copy(src, target, overwrite: false);
         }
 
-        Log($"aidd-template から {templateFiles.Count} ファイル、aidd-docs/core から {docsFiles.Count} " +
+        Log($"aidd-template から {templateFiles.Count} ファイル、aidd-docs（core/・management/）から {docsFiles.Count} " +
             $"ファイルを {dest} へコピーしました。");
     }
 
@@ -387,8 +402,8 @@ internal static class Program
         return rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0] == topLevelName;
     }
 
-    // ---- --update-project（~/.aidd/aidd-docs/core でカレントディレクトリの .docs/ を置換。取得はしない） ----
-    // 正本は aidd-docs の core/。clone の作業ツリーをそのまま読む。
+    // ---- --update-project（~/.aidd/aidd-docs の core/・management/ でカレントディレクトリの .docs/ を置換。取得はしない） ----
+    // 正本は aidd-docs の core/（.docs/design/ へ）と management/（.docs/management/ へ）。clone の作業ツリーをそのまま読む。
 
     private static void RunUpdateProject(IReadOnlyList<string> args)
     {
@@ -397,11 +412,7 @@ internal static class Program
             throw new AiddException($"--update-project は引数を取りません: {args[0]}");
         }
 
-        var docsCoreDir = Path.Combine(DocsRepoDir, "core");
-        if (!Directory.Exists(docsCoreDir))
-        {
-            throw new AiddException($"{docsCoreDir} がありません。先に aidd --update-aidd を実行してください。");
-        }
+        var docsDirs = ResolveDocsDirs();
         if (!Directory.Exists(TemplateRepoDir))
         {
             throw new AiddException($"{TemplateRepoDir} がありません。先に aidd --update-aidd を実行してください。");
@@ -414,17 +425,20 @@ internal static class Program
         try
         {
             var count = 0;
-            foreach (var src in Directory.EnumerateFiles(docsCoreDir, "*", SearchOption.AllDirectories))
+            foreach (var (source, destName) in docsDirs)
             {
-                var dest = Path.Combine(staging, Path.GetRelativePath(docsCoreDir, src));
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.Copy(src, dest);
-                count++;
+                foreach (var src in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    var dest = Path.Combine(staging, destName, Path.GetRelativePath(source, src));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    File.Copy(src, dest);
+                    count++;
+                }
             }
 
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
             Directory.Move(staging, target);
-            Log($"aidd-docs/core の {count} ファイルで {target} を置換しました。");
+            Log($"aidd-docs（core/・management/）の {count} ファイルで {target} を置換しました。");
         }
         catch
         {

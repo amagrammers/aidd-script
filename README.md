@@ -71,8 +71,9 @@ aidd --update-project
 
 `--update-aidd` は `~/.aidd`（マシン側）、`--init` と `--update-project` はカレントディレクトリ（プロジェクト側）が対象。
 
-- **`aidd --init`** — 引数なし。取得はせず、`~/.aidd/aidd-template` の中身と `~/.aidd/aidd-docs/core`
-  （`.docs/` として配置）をカレントディレクトリへコピーする。`aidd-template` 側の `.git/` と `.docs/` は
+- **`aidd --init`** — 引数なし。取得はせず、`~/.aidd/aidd-template` の中身と、`~/.aidd/aidd-docs` の
+  `core/`（`.docs/design/` として配置）・`management/`（`.docs/management/` として配置）を、
+  フォルダごとカレントディレクトリへコピーする。`aidd-template` 側の `.git/` と `.docs/` は
   コピーしない。ルートの `README.md` も対象外（プロジェクト側の README を巻き込まない）。`~/.aidd` に無ければ
   `aidd --update-aidd` を先に実行するよう促して中断する。上書きはしない。書き込み前に衝突を全件検査し、
   既存のファイル・ディレクトリと衝突する、またはコピー元同士で出力先が重なるものが 1 つでもあれば
@@ -85,8 +86,9 @@ aidd --update-project
   aidd 自身の再発行は最後に行い、実行中のプロセスは旧版のまま終了する（次回から新版）。実行中の exe は
   上書きできないため、既存の exe を `.old` へ改名してから発行する。aidd-template・aidd-docs はビルドしない。
   clone を持たない旧配置があれば削除して clone し直す
-- **`aidd --update-project`** — 引数なし。取得はせず、`~/.aidd/aidd-docs/core` でカレントディレクトリの
-  `.docs/` を丸ごと置換する（`.docs/` にしか無いファイルは消える）。`~/.aidd` に無ければ
+- **`aidd --update-project`** — 引数なし。取得はせず、`~/.aidd/aidd-docs` の `core/`（`.docs/design/` へ）・
+  `management/`（`.docs/management/` へ）でカレントディレクトリの `.docs/` を丸ごと置換する
+  （`.docs/` にしか無いファイルは消える）。`~/.aidd` に無ければ
   `aidd --update-aidd` を先に実行するよう促して中断する。途中で失敗しても既存の `.docs/` は残る。
   あわせて `~/.aidd/aidd-template` の `.claude/` と `.codex/` を、**テンプレートに存在するファイル単位**で
   上書きコピーする（ディレクトリ単位の置換・削除はしない。プロジェクト側で足した skills / agents / rules
@@ -105,7 +107,7 @@ aidd --update-project
   aidd-create-docs/   clone
     publish/          aidd-create-docs 実行体と lib/（PATH）
   aidd-template/      clone（`--init` が中身をコピーする）
-  aidd-docs/          clone（`--init` / `--update-project` が core/ を読む）
+  aidd-docs/          clone（`--init` / `--update-project` が core/ と management/ を読む）
 ```
 
 ## 関係
