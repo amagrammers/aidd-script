@@ -320,8 +320,11 @@ internal static class Program
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    // aidd-docs のうち .docs/ へ配る 2 ディレクトリ（コピー元 → .docs/ 配下のコピー先）。
-    // どちらもフォルダごと配る。aidd-docs の core/ は、プロジェクトでは設計の層仕様なので design/ と呼ぶ。
+    // aidd-docs のうち aidd/spec/ へ配る 2 ディレクトリ（コピー元 → aidd/spec/ 配下のコピー先）。
+    // どちらもフォルダごと配る。aidd-docs の core/ は設計の層仕様の写しなので aidd/spec/design/ へ置く
+    // （プロジェクトの設計の正本 aidd/design/ とは別物）。
+    private const string SpecRelativeDir = "aidd/spec";
+
     private static readonly (string Source, string Dest)[] DocsDirMap =
         [("core", "design"), ("management", "management")];
 
@@ -355,17 +358,17 @@ internal static class Program
 
         var dest = Directory.GetCurrentDirectory();
 
-        // .docs/ は aidd-docs が正本なので、aidd-template 側に .docs/ があってもそちらは使わない
+        // aidd/spec/ は aidd-docs が正本なので、aidd-template 側に aidd/spec/ があってもそちらは使わない
         var templateFiles = Directory.EnumerateFiles(TemplateRepoDir, "*", SearchOption.AllDirectories)
             .Where(f => !IsUnderTopLevelDir(TemplateRepoDir, f, ".git"))
-            .Where(f => !IsUnderTopLevelDir(TemplateRepoDir, f, ".docs"))
+            .Where(f => !IsUnderRelativeDir(TemplateRepoDir, f, SpecRelativeDir))
             .Where(f => !IsTopLevelFile(TemplateRepoDir, f, "README.md"))
             .Select(f => (Source: f, Target: Path.Combine(dest, Path.GetRelativePath(TemplateRepoDir, f))))
             .ToList();
 
         var docsFiles = docsDirs
             .SelectMany(d => Directory.EnumerateFiles(d.Source, "*", SearchOption.AllDirectories)
-                .Select(f => (Source: f, Target: Path.Combine(dest, ".docs", d.Dest, Path.GetRelativePath(d.Source, f)))))
+                .Select(f => (Source: f, Target: Path.Combine(dest, SpecRelativeDir, d.Dest,Path.GetRelativePath(d.Source, f)))))
             .ToList();
 
         var all = templateFiles.Concat(docsFiles).ToList();
@@ -396,14 +399,21 @@ internal static class Program
     private static bool IsTopLevelFile(string root, string filePath, string fileName)
         => Path.GetRelativePath(root, filePath) == fileName;
 
+    private static bool IsUnderRelativeDir(string root, string filePath, string relativeDir)
+    {
+        var rel = Path.GetRelativePath(root, filePath).Replace('\\', '/');
+        return rel.StartsWith(relativeDir.Replace('\\', '/') + "/", StringComparison.Ordinal);
+    }
+
     private static bool IsUnderTopLevelDir(string root, string filePath, string topLevelName)
     {
         var rel = Path.GetRelativePath(root, filePath);
         return rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0] == topLevelName;
     }
 
-    // ---- --update-project（~/.aidd/aidd-docs の core/・management/ でカレントディレクトリの .docs/ を置換。取得はしない） ----
-    // 正本は aidd-docs の core/（.docs/design/ へ）と management/（.docs/management/ へ）。clone の作業ツリーをそのまま読む。
+    // ---- --update-project（~/.aidd/aidd-docs の core/・management/ でカレントディレクトリの aidd/spec/ を置換。取得はしない） ----
+    // 正本は aidd-docs の core/（aidd/spec/design/ へ）と management/（aidd/spec/management/ へ）。clone の作業ツリーをそのまま読む。
+    // 削除してよいのは aidd/spec/ だけ。プロジェクトの正本 aidd/design/・aidd/management/ には触れない。
 
     private static void RunUpdateProject(IReadOnlyList<string> args)
     {
@@ -418,8 +428,14 @@ internal static class Program
             throw new AiddException($"{TemplateRepoDir} がありません。先に aidd --update-aidd を実行してください。");
         }
 
-        var target = Path.Combine(Directory.GetCurrentDirectory(), ".docs");
-        // 途中で失敗しても既存の .docs/ を失わないよう、隣へ全件コピーしてから差し替える。
+        var target = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), SpecRelativeDir));
+        // 再帰削除の対象は aidd/spec に厳密に限る（親の aidd/ や兄弟の aidd/design・aidd/management を巻き込まない）
+        var expectedSuffix = Path.DirectorySeparatorChar + "aidd" + Path.DirectorySeparatorChar + "spec";
+        if (!target.EndsWith(expectedSuffix, StringComparison.Ordinal))
+        {
+            throw new AiddException($"置換先が aidd/spec ではないため中断しました: {target}");
+        }
+        // 途中で失敗しても既存の aidd/spec/ を失わないよう、隣へ全件コピーしてから差し替える。
         var staging = target + ".new";
         TryDelete(staging);
         try
@@ -437,6 +453,7 @@ internal static class Program
             }
 
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             Directory.Move(staging, target);
             Log($"aidd-docs（core/・management/）の {count} ファイルで {target} を置換しました。");
         }

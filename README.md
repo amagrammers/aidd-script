@@ -71,9 +71,13 @@ aidd --update-project
 
 `--update-aidd` は `~/.aidd`（マシン側）、`--init` と `--update-project` はカレントディレクトリ（プロジェクト側）が対象。
 
+`aidd/spec/design/`・`aidd/spec/management/` は aidd-docs の仕様書の写しであり、配布物としてツールが置換する。
+プロジェクトの設計の正本（`aidd/design/`）・運営データ（`aidd/management/`）は別のディレクトリで、
+`aidd --init` / `--update-project` は `aidd/spec/` の外を削除・変更しない。
+
 - **`aidd --init`** — 引数なし。取得はせず、`~/.aidd/aidd-template` の中身と、`~/.aidd/aidd-docs` の
-  `core/`（`.docs/design/` として配置）・`management/`（`.docs/management/` として配置）を、
-  フォルダごとカレントディレクトリへコピーする。`aidd-template` 側の `.git/` と `.docs/` は
+  `core/`（`aidd/spec/design/` として配置）・`management/`（`aidd/spec/management/` として配置）を、
+  フォルダごとカレントディレクトリへコピーする。`aidd-template` 側の `.git/` と `aidd/spec/` は
   コピーしない。ルートの `README.md` も対象外（プロジェクト側の README を巻き込まない）。`~/.aidd` に無ければ
   `aidd --update-aidd` を先に実行するよう促して中断する。上書きはしない。書き込み前に衝突を全件検査し、
   既存のファイル・ディレクトリと衝突する、またはコピー元同士で出力先が重なるものが 1 つでもあれば
@@ -86,10 +90,10 @@ aidd --update-project
   aidd 自身の再発行は最後に行い、実行中のプロセスは旧版のまま終了する（次回から新版）。実行中の exe は
   上書きできないため、既存の exe を `.old` へ改名してから発行する。aidd-template・aidd-docs はビルドしない。
   clone を持たない旧配置があれば削除して clone し直す
-- **`aidd --update-project`** — 引数なし。取得はせず、`~/.aidd/aidd-docs` の `core/`（`.docs/design/` へ）・
-  `management/`（`.docs/management/` へ）でカレントディレクトリの `.docs/` を丸ごと置換する
-  （`.docs/` にしか無いファイルは消える）。`~/.aidd` に無ければ
-  `aidd --update-aidd` を先に実行するよう促して中断する。途中で失敗しても既存の `.docs/` は残る。
+- **`aidd --update-project`** — 引数なし。取得はせず、`~/.aidd/aidd-docs` の `core/`（`aidd/spec/design/` へ）・
+  `management/`（`aidd/spec/management/` へ）でカレントディレクトリの `aidd/spec/` を丸ごと置換する
+  （`aidd/spec/` にしか無いファイルは消える。親の `aidd/` が無ければ作る。`aidd/spec/` の外は削除しない）。`~/.aidd` に無ければ
+  `aidd --update-aidd` を先に実行するよう促して中断する。途中で失敗しても既存の `aidd/spec/` は残る。
   あわせて `~/.aidd/aidd-template` の `.claude/` と `.codex/` を、**テンプレートに存在するファイル単位**で
   上書きコピーする（ディレクトリ単位の置換・削除はしない。プロジェクト側で足した skills / agents / rules
   などテンプレートに無いファイルは触らない）。`.claude/settings.json` と `.codex/hooks.json` は利用者が
