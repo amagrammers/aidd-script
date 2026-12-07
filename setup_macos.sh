@@ -21,17 +21,18 @@ set -euo pipefail
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
 # 5 リポジトリはすべて同一 org 配下。URL は「PROTOCOL + ORG/<リポジトリ>.git」で組む。
-PROTOCOL="https"   # https | ssh
-SSH_NAME=""        # ssh のときの git@<ssh-name>:... のホスト部分（~/.ssh/config の Host エイリアス）。未指定なら github.com
+# 引数 > 環境変数（AIDD_PROTOCOL / AIDD_SSH_NAME / AIDD_BRANCH） > 既定値 の順で決まる。
+PROTOCOL="${AIDD_PROTOCOL:-https}"   # https | ssh
+SSH_NAME="${AIDD_SSH_NAME:-}"        # ssh のときの git@<ssh-name>:... のホスト部分（~/.ssh/config の Host エイリアス）。未指定なら github.com
 ORG="amagrammers"
-BRANCH="main"
+BRANCH="${AIDD_BRANCH:-main}"
+EDITION=""         # community | pro | enterprise | dev。未指定なら aidd --update-aidd が決める
 INSTALL_DIR="${HOME}/.aidd"
 # ~/.aidd/<リポジトリ名> が各リポジトリの clone、ビルド成果物はその直下の publish/ に置く。
 # 各ツールが同じ lib/ を共有すると、互いに無関係なプラグイン DLL が同じフォルダに混在して
 # しまう（プラグインローダは lib/ 配下の *.dll を全走査するため）。ツールごとに別の
 # publish/ を持たせ、発行先・PATH 登録とも独立させる。
 AIDD_REPO_DIR="${INSTALL_DIR}/aidd-script"
-TEMPLATE_REPO_DIR="${INSTALL_DIR}/aidd-template"
 AIDD_INSTALL_DIR="${AIDD_REPO_DIR}/publish"
 HARNESS_INSTALL_DIR="${INSTALL_DIR}/ai-harness-main/publish"
 CREATE_DOCS_INSTALL_DIR="${INSTALL_DIR}/aidd-create-docs/publish"
@@ -49,12 +50,13 @@ while [ $# -gt 0 ]; do
     --ssh-name) SSH_NAME="$2"; shift 2 ;;
     --org) ORG="$2"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
+    --edition) EDITION="$2"; shift 2 ;;
     *) echo "[setup] 不明な引数です: $1" >&2; exit 1 ;;
   esac
 done
 
 if [ -n "$SSH_NAME" ] && [ "$PROTOCOL" != "ssh" ]; then
-  echo "[setup] --ssh-name は --protocol ssh のときだけ指定できます。" >&2
+  echo "[setup] --ssh-name（AIDD_SSH_NAME）は --protocol ssh のときだけ指定できます。" >&2
   exit 1
 fi
 
@@ -184,32 +186,6 @@ build_aidd() {
   log "aidd を発行しました: ${exe_path}"
 }
 
-# aidd-template を ~/.aidd/aidd-template へ clone する（aidd --init が中身をコピーする）。
-# 既にあれば remote を指定どおりに揃えて fetch し、差分があるときだけ更新する。
-sync_template() {
-  local url
-  case "$PROTOCOL" in
-    https) url="https://github.com/${ORG}/aidd-template.git" ;;
-    ssh)   url="git@${SSH_NAME:-github.com}:${ORG}/aidd-template.git" ;;
-  esac
-
-  if [ ! -d "${TEMPLATE_REPO_DIR}/.git" ]; then
-    log "aidd-template を ${TEMPLATE_REPO_DIR} へ clone します（branch: ${BRANCH}）…"
-    rm -rf "$TEMPLATE_REPO_DIR"
-    git clone --quiet --depth 1 --branch "$BRANCH" "$url" "$TEMPLATE_REPO_DIR"
-    return
-  fi
-
-  git -C "$TEMPLATE_REPO_DIR" remote set-url origin "$url"
-  git -C "$TEMPLATE_REPO_DIR" fetch --quiet --depth 1 origin "$BRANCH"
-  if [ "$(git -C "$TEMPLATE_REPO_DIR" rev-parse HEAD)" != "$(git -C "$TEMPLATE_REPO_DIR" rev-parse FETCH_HEAD)" ]; then
-    log "aidd-template に差分があります。更新します…"
-    git -C "$TEMPLATE_REPO_DIR" reset --quiet --hard FETCH_HEAD
-  else
-    log "aidd-template: OK（差分なし）"
-  fi
-}
-
 add_dir_to_path() {
   local dir="$1"
   local path_line="export PATH=\"${dir}:\$PATH\""
@@ -230,9 +206,10 @@ add_dir_to_path() {
 update_tool_suite() {
   add_dir_to_path "$AIDD_INSTALL_DIR"
   log ".aidd のツール一式を aidd --update-aidd で発行します…"
-  local ssh_args=()
-  [ -n "$SSH_NAME" ] && ssh_args=(--ssh-name "$SSH_NAME")
-  "${AIDD_INSTALL_DIR}/aidd" --update-aidd --protocol "$PROTOCOL" ${ssh_args[@]+"${ssh_args[@]}"} --org "$ORG" --branch "$BRANCH"
+  local extra_args=()
+  if [ -n "$SSH_NAME" ]; then extra_args+=(--ssh-name "$SSH_NAME"); fi
+  if [ -n "$EDITION" ]; then extra_args+=(--edition "$EDITION"); fi
+  "${AIDD_INSTALL_DIR}/aidd" --update-aidd --protocol "$PROTOCOL" ${extra_args[@]+"${extra_args[@]}"} --org "$ORG" --branch "$BRANCH"
   add_dir_to_path "$HARNESS_INSTALL_DIR"
   add_dir_to_path "$CREATE_DOCS_INSTALL_DIR"
 }
@@ -242,7 +219,6 @@ main() {
   install_git
   install_dotnet_sdk
   build_aidd
-  sync_template
   update_tool_suite
 
   local exe="${HARNESS_INSTALL_DIR}/ai-harness-main"

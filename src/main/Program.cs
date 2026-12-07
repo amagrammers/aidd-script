@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Aidd;
 
@@ -14,14 +16,27 @@ internal static class Program
     private static readonly string AiddRepoDir = Path.Combine(InstallDir, "aidd-script");
     private static readonly string TemplateRepoDir = Path.Combine(InstallDir, "aidd-template");
     private static readonly string DocsRepoDir = Path.Combine(InstallDir, "aidd-docs");
+    private static readonly string ConfigPath = Path.Combine(InstallDir, "config.json");
+
+    private const string DefaultEdition = "community";
+
+    // edition ごとの取得元リポジトリ名の接尾辞。null は取得元を持たない edition。
+    private static readonly Dictionary<string, string?> EditionRepoSuffixes = new()
+    {
+        ["community"] = "-community",
+        ["pro"] = null,
+        ["enterprise"] = null,
+        ["dev"] = "",
+    };
 
     private static int Main(string[] args)
     {
         if (args.Length == 0)
         {
             return Fail("使い方: aidd --version | " +
-                         "aidd --update-aidd [--protocol https|ssh] [--ssh-name <name>] [--org <org>] [--branch <branch>] | " +
-                         "aidd --init | aidd --update-project");
+                         "aidd --update-aidd [--edition community|pro|enterprise|dev] [--protocol https|ssh] " +
+                         "[--ssh-name <name>] [--org <org>] [--branch <branch>] | " +
+                         "aidd --build | aidd --init | aidd --update-project");
         }
 
         try
@@ -35,6 +50,9 @@ internal static class Program
                     return 0;
                 case "--update-aidd":
                     RunUpdateAidd(ParseOptions(args.Skip(1).ToArray()));
+                    return 0;
+                case "--build":
+                    RunBuild(args.Skip(1).ToArray());
                     return 0;
                 case "--init":
                     RunInit(args.Skip(1).ToArray());
@@ -64,7 +82,7 @@ internal static class Program
 
     private static void Log(string message) => Console.WriteLine($"[aidd] {message}");
 
-    // ---- 共通オプション（--protocol / --org / --branch） ----
+    // ---- --update-aidd のオプション（--edition / --protocol / --ssh-name / --org / --branch） ----
 
     private static Dictionary<string, string> ParseOptions(IReadOnlyList<string> args)
     {
@@ -101,13 +119,72 @@ internal static class Program
     private static string GetOption(IReadOnlyDictionary<string, string> options, string name, string defaultValue)
         => options.TryGetValue(name, out var value) ? value : defaultValue;
 
+    // 引数 > 環境変数 の順で解決する。空の環境変数は未指定として扱う。
+    private static string? GetOptionOrEnv(IReadOnlyDictionary<string, string> options, string name, string envName)
+    {
+        if (options.TryGetValue(name, out var value)) return value;
+        var env = Environment.GetEnvironmentVariable(envName);
+        return string.IsNullOrEmpty(env) ? null : env;
+    }
+
+    // ---- edition（~/.aidd/config.json に保存する） ----
+
+    private static string? LoadSavedEdition()
+    {
+        if (!File.Exists(ConfigPath)) return null;
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(ConfigPath)) is JsonObject config
+                && config["edition"] is JsonValue value
+                && value.TryGetValue<string>(out var edition))
+            {
+                return edition;
+            }
+        }
+        catch (JsonException)
+        {
+            // 下の例外で報告する
+        }
+        throw new AiddException($"{ConfigPath} を読めません。--edition を指定して書き直すには、このファイルを削除してください。");
+    }
+
+    private static void SaveEdition(string edition)
+    {
+        var config = new JsonObject { ["edition"] = edition };
+        File.WriteAllText(ConfigPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    // 引数 > 保存値 > 既定値。保存値が無いのにツールが導入済みの場合は、既定値で取得元を
+    // 差し替えないよう、指定を要求する。
+    private static string ResolveEdition(string? requested, string? saved)
+    {
+        var edition = requested ?? saved;
+        if (edition is null)
+        {
+            string[] toolDirs = [HarnessRepoDir, CreateDocsRepoDir, TemplateRepoDir, DocsRepoDir];
+            if (toolDirs.Any(Directory.Exists))
+            {
+                throw new AiddException(
+                    $"導入済みの環境ですが edition が保存されていません。aidd --update-aidd --edition <{EditionNames()}> で指定してください。");
+            }
+            edition = DefaultEdition;
+        }
+        if (!EditionRepoSuffixes.ContainsKey(edition))
+        {
+            throw new AiddException($"--edition は {EditionNames()} のいずれかです: {edition}");
+        }
+        return edition;
+    }
+
+    private static string EditionNames() => string.Join('|', EditionRepoSuffixes.Keys);
+
     // sshName は ssh のときだけ意味を持つ（~/.ssh/config の Host エイリアス名。git@<sshName>:... の
     // ホスト部分）。未指定は github.com。https で指定されたら黙って無視せずエラーにする。
     private static string BuildRepoUrl(string protocol, string? sshName, string org, string repoName)
     {
         if (protocol != "ssh" && sshName is not null)
         {
-            throw new AiddException("--ssh-name は --protocol ssh のときだけ指定できます。");
+            throw new AiddException("--ssh-name（AIDD_SSH_NAME）は --protocol ssh のときだけ指定できます。");
         }
         return protocol switch
         {
@@ -137,64 +214,125 @@ internal static class Program
 
     private static void RunUpdateAidd(IReadOnlyDictionary<string, string> options)
     {
-        ValidateOptions(options, "protocol", "ssh-name", "org", "branch");
-        var protocol = GetOption(options, "protocol", "https");
-        var sshName = options.GetValueOrDefault("ssh-name");
+        ValidateOptions(options, "edition", "protocol", "ssh-name", "org", "branch");
+        var protocol = GetOptionOrEnv(options, "protocol", "AIDD_PROTOCOL") ?? "https";
+        var sshName = GetOptionOrEnv(options, "ssh-name", "AIDD_SSH_NAME");
         var org = GetOption(options, "org", "amagrammers");
-        var branch = GetOption(options, "branch", "main");
+        var branch = GetOptionOrEnv(options, "branch", "AIDD_BRANCH") ?? "main";
+
+        var savedEdition = LoadSavedEdition();
+        var edition = ResolveEdition(options.GetValueOrDefault("edition"), savedEdition);
+        var suffix = EditionRepoSuffixes[edition]
+            ?? throw new AiddException($"edition「{edition}」には取得元がありません。何も変更していません。");
+        string RepoUrl(string name) => BuildRepoUrl(protocol, sshName, org, name + suffix);
+
+        var harnessUrl = RepoUrl("ai-harness-main");
+        var createDocsUrl = RepoUrl("aidd-create-docs");
+        var templateUrl = RepoUrl("aidd-template");
+        var docsUrl = RepoUrl("aidd-docs");
+        // aidd-script は public で全 edition 共通のため、固定の https URL から取得する
+        const string aiddUrl = "https://github.com/amagrammers/aidd-script.git";
 
         Directory.CreateDirectory(InstallDir);
         RequireCommand("git");
         RequireCommand("dotnet");
+        // 一部だけ差し替わった状態を避けるため、何かを変更する前に全取得元を確かめる
+        RequireRemoteBranches([harnessUrl, createDocsUrl, aiddUrl, templateUrl, docsUrl], branch);
+        Log($"edition: {edition}（branch: {branch}）");
 
         // 旧配置の削除は発行済み exe を消すため、daemon を先に止める（Windows のファイルロック対策）
         if (IsLegacyLayout(HarnessRepoDir)) StopAiHarnessMain();
 
-        var harnessChanged = SyncRepo(BuildRepoUrl(protocol, sshName, org, "ai-harness-main"), branch, HarnessRepoDir, "ai-harness-main");
-        var createDocsChanged = SyncRepo(BuildRepoUrl(protocol, sshName, org, "aidd-create-docs"), branch, CreateDocsRepoDir, "aidd-create-docs");
-        // aidd-script は public のため、org / protocol / ssh-name に依らず固定の https URL から取得する
-        var aiddChanged = SyncRepo("https://github.com/amagrammers/aidd-script.git", branch, AiddRepoDir, "aidd-script");
-        SyncRepo(BuildRepoUrl(protocol, sshName, org, "aidd-template"), branch, TemplateRepoDir, "aidd-template");
-        SyncRepo(BuildRepoUrl(protocol, sshName, org, "aidd-docs"), branch, DocsRepoDir, "aidd-docs");
+        var harnessChanged = SyncRepo(harnessUrl, branch, HarnessRepoDir, "ai-harness-main");
+        var createDocsChanged = SyncRepo(createDocsUrl, branch, CreateDocsRepoDir, "aidd-create-docs");
+        var aiddChanged = SyncRepo(aiddUrl, branch, AiddRepoDir, "aidd-script");
+        SyncRepo(templateUrl, branch, TemplateRepoDir, "aidd-template");
+        SyncRepo(docsUrl, branch, DocsRepoDir, "aidd-docs");
 
-        // 差分が無くても、発行物が無ければ（前回の失敗など）ビルドする
-        var harnessNeedsPublish = harnessChanged || !File.Exists(ExePath(HarnessRepoDir, "ai-harness-main"));
-        var createDocsNeedsPublish = createDocsChanged || !File.Exists(ExePath(CreateDocsRepoDir, "aidd-create-docs"));
+        // 差分が無くても、発行物が無い（前回の失敗など）か edition を切り替えるときはビルドする
+        var editionChanged = edition != savedEdition;
+        var harnessNeedsPublish = harnessChanged || editionChanged || !File.Exists(ExePath(HarnessRepoDir, "ai-harness-main"));
+        var createDocsNeedsPublish = createDocsChanged || editionChanged || !File.Exists(ExePath(CreateDocsRepoDir, "aidd-create-docs"));
 
         if (harnessNeedsPublish)
         {
             StopAiHarnessMain();
-            PublishDotnetTool(
-                HarnessRepoDir, "ai-harness-main",
-                csprojRelative: "src/main/ai-harness-main.csproj",
-                pluginDirPrefix: "ai-harness-",
-                baselibFileName: "ai-harness-baselib.dll",
-                selfExtract: true);
+            PublishHarness();
         }
-        if (createDocsNeedsPublish)
-        {
-            PublishDotnetTool(
-                CreateDocsRepoDir, "aidd-create-docs",
-                csprojRelative: "src/main/aidd-create-docs.csproj",
-                pluginDirPrefix: "aidd-section-",
-                baselibFileName: "aidd-create-docs-baselib.dll",
-                selfExtract: false);
-        }
+        if (createDocsNeedsPublish) PublishCreateDocs();
         if (harnessNeedsPublish) RestartAiHarnessMain();
 
         // aidd 自身は最後に更新する（実行中のこのプロセスは旧版のまま終了し、次回から新版になる）
-        if (aiddChanged || !File.Exists(ExePath(AiddRepoDir, "aidd")))
-        {
-            PublishDotnetTool(
-                AiddRepoDir, "aidd",
-                csprojRelative: "src/main/aidd.csproj",
-                pluginDirPrefix: null,
-                baselibFileName: null,
-                selfExtract: false);
-        }
+        if (aiddChanged || !File.Exists(ExePath(AiddRepoDir, "aidd"))) PublishAidd();
 
+        // 途中で失敗した切り替えを次回も「切り替え」と扱えるよう、全て成功してから保存する
+        SaveEdition(edition);
         Log("アップデート完了。");
     }
+
+    // ---- --build（~/.aidd の clone を、今の作業ツリーのままビルドして再発行する。取得はしない） ----
+
+    private static void RunBuild(IReadOnlyList<string> args)
+    {
+        if (args.Count > 0)
+        {
+            throw new AiddException($"--build は引数を取りません: {args[0]}");
+        }
+        RequireCommand("dotnet");
+
+        // 一部だけ再発行して中断しないよう、先に全プロジェクトの有無を確かめる
+        string[] projects =
+        [
+            ProjectPath(HarnessRepoDir, HarnessCsproj),
+            ProjectPath(CreateDocsRepoDir, CreateDocsCsproj),
+            ProjectPath(AiddRepoDir, AiddCsproj),
+        ];
+        var missing = projects.Where(p => !File.Exists(p)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new AiddException(
+                $"{string.Join("、", missing)} がありません。先に aidd --update-aidd を実行してください。");
+        }
+
+        StopAiHarnessMain();
+        PublishHarness();
+        PublishCreateDocs();
+        RestartAiHarnessMain();
+        // aidd 自身は最後に再発行する（実行中のこのプロセスは旧版のまま終了し、次回から新版になる）
+        PublishAidd();
+
+        Log("ビルド完了。");
+    }
+
+    // ---- 発行 ----
+
+    private const string HarnessCsproj = "src/main/ai-harness-main.csproj";
+    private const string CreateDocsCsproj = "src/main/aidd-create-docs.csproj";
+    private const string AiddCsproj = "src/main/aidd.csproj";
+
+    private static string ProjectPath(string repoDir, string csprojRelative)
+        => Path.Combine(repoDir, csprojRelative.Replace('/', Path.DirectorySeparatorChar));
+
+    private static void PublishHarness() => PublishDotnetTool(
+        HarnessRepoDir, "ai-harness-main",
+        csprojRelative: HarnessCsproj,
+        pluginDirPrefix: "ai-harness-",
+        baselibFileName: "ai-harness-baselib.dll",
+        selfExtract: true);
+
+    private static void PublishCreateDocs() => PublishDotnetTool(
+        CreateDocsRepoDir, "aidd-create-docs",
+        csprojRelative: CreateDocsCsproj,
+        pluginDirPrefix: "aidd-section-",
+        baselibFileName: "aidd-create-docs-baselib.dll",
+        selfExtract: false);
+
+    private static void PublishAidd() => PublishDotnetTool(
+        AiddRepoDir, "aidd",
+        csprojRelative: AiddCsproj,
+        pluginDirPrefix: null,
+        baselibFileName: null,
+        selfExtract: false);
 
     private static void RequireCommand(string name)
     {
@@ -237,7 +375,7 @@ internal static class Program
         Directory.CreateDirectory(installDir);
 
         Log("本体を発行します（self-contained 単一ファイル）…");
-        var csproj = Path.Combine(repoDir, csprojRelative.Replace('/', Path.DirectorySeparatorChar));
+        var csproj = ProjectPath(repoDir, csprojRelative);
         var publishArgs = new List<string>
         {
             "publish", csproj,
@@ -547,6 +685,19 @@ internal static class Program
         return true;
     }
 
+    private static void RequireRemoteBranches(IReadOnlyList<string> repoUrls, string branch)
+    {
+        var unavailable = repoUrls
+            .Where(url => !TryExecute("git", ["ls-remote", "--quiet", "--exit-code", url, branch], out var exitCode, quiet: true)
+                          || exitCode != 0)
+            .ToList();
+        if (unavailable.Count > 0)
+        {
+            var list = string.Join("\n", unavailable.Select(u => "            " + u));
+            throw new AiddException($"以下の取得元からブランチ {branch} を取得できないため中断しました。何も変更していません:\n{list}");
+        }
+    }
+
     // ---- process helpers ----
 
     private static string RunCapture(string fileName, params string[] arguments)
@@ -578,9 +729,10 @@ internal static class Program
         return TryExecute(fileName, ["--version"], out var exitCode) && exitCode == 0;
     }
 
-    private static bool TryExecute(string fileName, IReadOnlyList<string> arguments, out int exitCode)
+    // quiet は標準出力を捨てる（標準エラーは原因の確認に使うためそのまま出す）
+    private static bool TryExecute(string fileName, IReadOnlyList<string> arguments, out int exitCode, bool quiet = false)
     {
-        var psi = new ProcessStartInfo(fileName) { UseShellExecute = false };
+        var psi = new ProcessStartInfo(fileName) { UseShellExecute = false, RedirectStandardOutput = quiet };
         foreach (var arg in arguments) psi.ArgumentList.Add(arg);
 
         try
@@ -591,6 +743,7 @@ internal static class Program
                 exitCode = -1;
                 return false;
             }
+            if (quiet) _ = process.StandardOutput.ReadToEnd();
             process.WaitForExit();
             exitCode = process.ExitCode;
             return true;

@@ -18,10 +18,12 @@ $ErrorActionPreference = 'Stop'
 
 # setup.sh と引数の書式を揃えるため、param() ではなく $args を自前で解釈する
 # （param() だと -Org 形式になり、--org が位置引数として別の引数へ束縛されてしまう）。
-$Protocol = 'https'   # https | ssh
-$SshName = $null      # ssh のときの git@<ssh-name>:... のホスト部分（~/.ssh/config の Host エイリアス）。未指定なら github.com
+# 引数 > 環境変数（AIDD_PROTOCOL / AIDD_SSH_NAME / AIDD_BRANCH） > 既定値 の順で決まる。
+$Protocol = if ($env:AIDD_PROTOCOL) { $env:AIDD_PROTOCOL } else { 'https' }   # https | ssh
+$SshName = $env:AIDD_SSH_NAME   # ssh のときの git@<ssh-name>:... のホスト部分（~/.ssh/config の Host エイリアス）。未指定なら github.com
 $Org = 'amagrammers'
-$Branch = 'main'
+$Branch = if ($env:AIDD_BRANCH) { $env:AIDD_BRANCH } else { 'main' }
+$Edition = $null      # community | pro | enterprise | dev。未指定なら aidd --update-aidd が決める
 
 for ($i = 0; $i -lt $args.Count; $i += 2) {
     if ($i + 1 -ge $args.Count) { throw "[setup] $($args[$i]) には値が必要です。" }
@@ -30,6 +32,7 @@ for ($i = 0; $i -lt $args.Count; $i += 2) {
         '--ssh-name' { $SshName = $args[$i + 1] }
         '--org'      { $Org = $args[$i + 1] }
         '--branch'   { $Branch = $args[$i + 1] }
+        '--edition'  { $Edition = $args[$i + 1] }
         default      { throw "[setup] 不明な引数です: $($args[$i])" }
     }
 }
@@ -39,7 +42,7 @@ if ($Protocol -notin @('https', 'ssh')) {
 }
 
 if ($SshName -and $Protocol -ne 'ssh') {
-    throw '[setup] --ssh-name は --protocol ssh のときだけ指定できます。'
+    throw '[setup] --ssh-name（AIDD_SSH_NAME）は --protocol ssh のときだけ指定できます。'
 }
 
 # aidd-script は public のため、--org / --protocol / --ssh-name に依らず固定の https URL から取得する。
@@ -51,7 +54,6 @@ $InstallDir = Join-Path $env:USERPROFILE '.aidd'
 # しまう（プラグインローダは lib/ 配下の *.dll を全走査するため）。ツールごとに別の
 # publish/ を持たせ、発行先・PATH 登録とも独立させる。
 $AiddRepoDir = Join-Path $InstallDir 'aidd-script'
-$TemplateRepoDir = Join-Path $InstallDir 'aidd-template'
 $AiddInstallDir = Join-Path $AiddRepoDir 'publish'
 $HarnessInstallDir = Join-Path $InstallDir 'ai-harness-main\publish'
 $CreateDocsInstallDir = Join-Path $InstallDir 'aidd-create-docs\publish'
@@ -158,41 +160,6 @@ function Build-Aidd {
     Write-Step "aidd を発行しました: $exePath"
 }
 
-# aidd-template を ~/.aidd/aidd-template へ clone する（aidd --init が中身をコピーする）。
-# 既にあれば remote を指定どおりに揃えて fetch し、差分があるときだけ更新する。
-function Sync-Template {
-    $url = switch ($Protocol) {
-        'https' { "https://github.com/$Org/aidd-template.git" }
-        'ssh'   {
-            $sshHost = if ($SshName) { $SshName } else { 'github.com' }
-            "git@${sshHost}:$Org/aidd-template.git"
-        }
-    }
-
-    if (-not (Test-Path (Join-Path $TemplateRepoDir '.git'))) {
-        Write-Step "aidd-template を $TemplateRepoDir へ clone します（branch: $Branch）…"
-        Remove-Item -Recurse -Force $TemplateRepoDir -ErrorAction SilentlyContinue
-        & git clone --quiet --depth 1 --branch $Branch $url $TemplateRepoDir
-        if ($LASTEXITCODE -ne 0) { throw 'aidd-template のクローンに失敗しました。' }
-        return
-    }
-
-    & git -C $TemplateRepoDir remote set-url origin $url
-    if ($LASTEXITCODE -ne 0) { throw 'git remote set-url に失敗しました。' }
-    & git -C $TemplateRepoDir fetch --quiet --depth 1 origin $Branch
-    if ($LASTEXITCODE -ne 0) { throw 'aidd-template の fetch に失敗しました。' }
-    $head = (& git -C $TemplateRepoDir rev-parse HEAD)
-    $remote = (& git -C $TemplateRepoDir rev-parse FETCH_HEAD)
-    if ($head -ne $remote) {
-        Write-Step 'aidd-template に差分があります。更新します…'
-        & git -C $TemplateRepoDir reset --quiet --hard FETCH_HEAD
-        if ($LASTEXITCODE -ne 0) { throw 'git reset に失敗しました。' }
-    }
-    else {
-        Write-Step 'aidd-template: OK（差分なし）'
-    }
-}
-
 function Add-InstallDirToUserPath([string]$Dir) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = @($userPath -split ';' | Where-Object { $_ -ne '' })
@@ -212,8 +179,10 @@ function Update-ToolSuite {
     Add-InstallDirToUserPath $AiddInstallDir
     Write-Step '.aidd のツール一式を aidd --update-aidd で発行します…'
     $aiddExe = Join-Path $AiddInstallDir 'aidd.exe'
-    $sshArgs = if ($SshName) { @('--ssh-name', $SshName) } else { @() }
-    & $aiddExe --update-aidd --protocol $Protocol @sshArgs --org $Org --branch $Branch
+    $extraArgs = @()
+    if ($SshName) { $extraArgs += '--ssh-name', $SshName }
+    if ($Edition) { $extraArgs += '--edition', $Edition }
+    & $aiddExe --update-aidd --protocol $Protocol @extraArgs --org $Org --branch $Branch
     if ($LASTEXITCODE -ne 0) { throw 'aidd --update-aidd に失敗しました。' }
     Add-InstallDirToUserPath $HarnessInstallDir
     Add-InstallDirToUserPath $CreateDocsInstallDir
@@ -223,7 +192,6 @@ function Update-ToolSuite {
 Install-Git
 Install-DotNetSdk
 Build-Aidd
-Sync-Template
 Update-ToolSuite
 
 $exe = Join-Path $HarnessInstallDir 'ai-harness-main.exe'
