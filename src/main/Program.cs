@@ -458,26 +458,29 @@ internal static class Program
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    // aidd-docs のうち aidd/spec/ へ配る 2 ディレクトリ（コピー元 → aidd/spec/ 配下のコピー先）。
-    // どちらもフォルダごと配る。aidd-docs の core/ は設計の層仕様の写しなので aidd/spec/design/ へ置く
+    // aidd-docs のうち aidd/spec/ へ配るディレクトリ（コピー元 → aidd/spec/ 配下のコピー先）。
+    // フォルダごと配る。management/ は edition によって有無が異なるため、在る場合だけ配る。aidd-docs の core/ は設計の層仕様の写しなので aidd/spec/design/ へ置く
     // （プロジェクトの設計の正本 aidd/design/ とは別物）。
     private const string SpecRelativeDir = "aidd/spec";
 
-    private static readonly (string Source, string Dest)[] DocsDirMap =
-        [("core", "design"), ("management", "management")];
+    private static readonly (string Source, string Dest, bool Required)[] DocsDirMap =
+        [("core", "design", true), ("management", "management", false)];
 
-    // DocsDirMap の各コピー元が ~/.aidd/aidd-docs に在るか確かめ、絶対パスで返す。1 つでも無ければ中断する。
+    // DocsDirMap のうち ~/.aidd/aidd-docs に在るコピー元を絶対パスで返す。必須のものが無ければ中断する。
     private static List<(string Source, string Dest)> ResolveDocsDirs()
     {
-        var dirs = DocsDirMap.Select(m => (Source: Path.Combine(DocsRepoDir, m.Source), m.Dest)).ToList();
-        var missing = dirs.Where(d => !Directory.Exists(d.Source)).Select(d => d.Source).ToList();
+        var dirs = DocsDirMap.Select(m => (Source: Path.Combine(DocsRepoDir, m.Source), m.Dest, m.Required)).ToList();
+        var missing = dirs.Where(d => d.Required && !Directory.Exists(d.Source)).Select(d => d.Source).ToList();
         if (missing.Count > 0)
         {
             throw new AiddException(
                 $"{string.Join("、", missing)} がありません。先に aidd --update-aidd を実行してください。");
         }
-        return dirs;
+        return dirs.Where(d => Directory.Exists(d.Source)).Select(d => (d.Source, d.Dest)).ToList();
     }
+
+    private static string DocsDirNames(IEnumerable<(string Source, string Dest)> dirs)
+        => string.Join("・", dirs.Select(d => Path.GetFileName(d.Source) + "/"));
 
     // ---- --init（~/.aidd の aidd-template と aidd-docs の core/・management/ をカレントディレクトリへコピー。取得はしない） ----
 
@@ -530,7 +533,7 @@ internal static class Program
             File.Copy(src, target, overwrite: false);
         }
 
-        Log($"aidd-template から {templateFiles.Count} ファイル、aidd-docs（core/・management/）から {docsFiles.Count} " +
+        Log($"aidd-template から {templateFiles.Count} ファイル、aidd-docs（{DocsDirNames(docsDirs)}）から {docsFiles.Count} " +
             $"ファイルを {dest} へコピーしました。");
     }
 
@@ -593,7 +596,7 @@ internal static class Program
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             Directory.Move(staging, target);
-            Log($"aidd-docs（core/・management/）の {count} ファイルで {target} を置換しました。");
+            Log($"aidd-docs（{DocsDirNames(docsDirs)}）の {count} ファイルで {target} を置換しました。");
         }
         catch
         {
@@ -604,13 +607,13 @@ internal static class Program
         UpdateToolDirs();
     }
 
-    // aidd-template の .claude/ と .codex/ を、テンプレートに存在するファイル単位で上書きする。
+    // aidd-template の .claude/ .codex/ .agents/ を、テンプレートに存在するファイル単位で上書きする。
     // ディレクトリ単位の置換や削除はしない（利用者・他者が足した skills / agents / rules を巻き込まないため）。
     // 利用者が手を入れる設定（settings.json / hooks.json）は既存なら上書きせず、ログ類は対象外。
     private static void UpdateToolDirs()
     {
         var dest = Directory.GetCurrentDirectory();
-        string[] toolDirs = [".claude", ".codex"];
+        string[] toolDirs = [".claude", ".codex", ".agents"];
         string[] keepIfExists = [".claude/settings.json", ".codex/hooks.json"];
         string[] excludedDirs = [".claude/harness/logs"];
         string[] excludedFiles = [".claude/settings.local.json"];
@@ -640,7 +643,7 @@ internal static class Program
             }
         }
 
-        Log($"aidd-template の .claude/ .codex/ から {copied} ファイルを {dest} へ上書きコピーしました（テンプレートに無いファイルは触りません）。");
+        Log($"aidd-template の .claude/ .codex/ .agents/ から {copied} ファイルを {dest} へ上書きコピーしました（テンプレートに無いファイルは触りません）。");
         foreach (var rel in kept)
         {
             Log($"  既存のため上書きしませんでした: {rel}");

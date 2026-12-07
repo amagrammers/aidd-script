@@ -94,6 +94,7 @@ aidd --update-project
 `--update-aidd` と `--build` は `~/.aidd`（マシン側）、`--init` と `--update-project` はカレントディレクトリ（プロジェクト側）が対象。
 
 `aidd/spec/design/`・`aidd/spec/management/` は aidd-docs の仕様書の写しであり、配布物としてツールが置換する。
+`core/` は必須。`management/` は aidd-docs に在る場合だけ配る（`community` の aidd-docs には無い）。
 プロジェクトの設計の正本（`aidd/design/`）・運営データ（`aidd/management/`）は別のディレクトリで、
 `aidd --init` / `--update-project` は `aidd/spec/` の外を削除・変更しない。
 
@@ -122,7 +123,7 @@ aidd --update-project
   `management/`（`aidd/spec/management/` へ）でカレントディレクトリの `aidd/spec/` を丸ごと置換する
   （`aidd/spec/` にしか無いファイルは消える。親の `aidd/` が無ければ作る。`aidd/spec/` の外は削除しない）。`~/.aidd` に無ければ
   `aidd --update-aidd` を先に実行するよう促して中断する。途中で失敗しても既存の `aidd/spec/` は残る。
-  あわせて `~/.aidd/aidd-template` の `.claude/` と `.codex/` を、**テンプレートに存在するファイル単位**で
+  あわせて `~/.aidd/aidd-template` の `.claude/`・`.codex/`・`.agents/` を、**テンプレートに存在するファイル単位**で
   上書きコピーする（ディレクトリ単位の置換・削除はしない。プロジェクト側で足した skills / agents / rules
   などテンプレートに無いファイルは触らない）。`.claude/settings.json` と `.codex/hooks.json` は利用者が
   手を入れるため、既存なら上書きしない（無ければ作る）。`.claude/settings.local.json` と
