@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # aidd のツールをインストール・セットアップするスクリプト（PATH の追加を含む）。
-# git / .NET SDK 10 を確認し、無ければ導入したうえで、aidd-script 本体（aidd CLI）を
+# git / libicu / .NET SDK 10 を確認し、無ければ導入したうえで、aidd-script 本体（aidd CLI）を
 # $HOME/.aidd/aidd-script/publish へ発行する。以降のツール一式（ai-harness-main /
 # aidd-create-docs / aidd-docs）の導入は、発行した aidd CLI（`aidd --update-aidd`）に委譲する。
 # プロジェクトには触れない（プロジェクトの配線・初期化は行わない）。
@@ -13,11 +13,6 @@
 # 差し替わる）。
 
 set -euo pipefail
-
-# 最小構成の Linux イメージには ICU が入っておらず、素の dotnet CLI がそれだけで起動に失敗する。
-# 各リポジトリの csproj で InvariantGlobalization を指定済みだが、ビルドに使う dotnet CLI
-# 自身にも同じモードを強制しておく（ICU の有無に依存しない）。
-export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
 # 5 リポジトリはすべて同一 org 配下。URL は「PROTOCOL + ORG/<リポジトリ>.git」で組む。
 # 引数 > 環境変数（AIDD_PROTOCOL / AIDD_SSH_NAME / AIDD_BRANCH） > 既定値 の順で決まる。
@@ -108,6 +103,36 @@ install_git() {
   log "git をインストールします…"
   install_package git
   command -v git >/dev/null 2>&1 || { echo "[setup] git のインストールに失敗しました。" >&2; exit 1; }
+}
+
+has_libicu() {
+  local ldconfig_cmd libs
+  ldconfig_cmd="$(command -v ldconfig || echo /sbin/ldconfig)"
+  libs="$("$ldconfig_cmd" -p 2>/dev/null || true)"
+  [[ "$libs" == *libicuuc.so* ]]
+}
+
+# dotnet CLI は ICU が無いと起動できない（最小構成の Linux には入っていない）。
+# setup の後の aidd --update-aidd / --build も dotnet CLI を使うため、システムへ導入する。
+install_libicu() {
+  if has_libicu; then
+    log "libicu: OK"
+    return
+  fi
+  log "libicu をインストールします…"
+  case "$(detect_pkg_manager)" in
+    apt-get)
+      # Debian 系は版番号付きのパッケージ名（libicu74 など）で、版は配布版ごとに異なる
+      as_root apt-get update -y
+      local pkg
+      pkg="$(apt-cache search --names-only '^libicu[0-9]+$' | awk '{print $1}' | sort -V | tail -n 1)"
+      [ -n "$pkg" ] || { echo "[setup] libicu のパッケージが見つかりません。手動でインストールしてください。" >&2; exit 1; }
+      as_root apt-get install -y "$pkg"
+      ;;
+    pacman) install_package icu ;;
+    *)      install_package libicu ;;
+  esac
+  has_libicu || { echo "[setup] libicu のインストールに失敗しました。" >&2; exit 1; }
 }
 
 install_dotnet_sdk() {
@@ -203,6 +228,7 @@ update_tool_suite() {
 
 main() {
   install_git
+  install_libicu
   install_dotnet_sdk
   build_aidd
   update_tool_suite

@@ -12,7 +12,7 @@ aidd のツール（ai-harness-main / aidd-create-docs / aidd-template / aidd-do
 
 ## setup.sh / setup_macos.sh / setup.ps1 が行うこと
 
-1. git / .NET SDK 10 の確認・導入（Linux は各ディストリのパッケージマネージャ、macOS は Homebrew〔無ければ Homebrew 自体も導入〕、Windows は winget）
+1. git / .NET SDK 10 の確認・導入（Linux は各ディストリのパッケージマネージャ、macOS は Homebrew〔無ければ Homebrew 自体も導入〕、Windows は winget）。Linux は .NET の実行に必要な libicu も確認・導入する
 2. `aidd-script` 自身を `~/.aidd/aidd-script` へ clone し、そこから `aidd` CLI を `~/.aidd/aidd-script/publish` へ発行
 3. `aidd --update-aidd` で `~/.aidd` のツール一式（ai-harness-main / aidd-create-docs / aidd-template / aidd-docs / aidd-script）を clone・発行
 4. 各ツールの `publish/` を PATH へ追加し、`aidd --version` / `ai-harness-main --doctor` / `aidd-create-docs --version` で動作確認
